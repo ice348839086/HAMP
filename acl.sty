@@ -1,0 +1,56 @@
+% ACL 2024 Style File (Simplified for arXiv submission)
+% Based on ACL/EMNLP style conventions
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{acl}[2024/01/01 ACL 2024 Style]
+
+\RequirePackage{natbib}
+\RequirePackage{geometry}
+\RequirePackage{fancyhdr}
+\RequirePackage{times}
+\RequirePackage{latexsym}
+\RequirePackage{xcolor}
+
+% Page layout
+\geometry{
+  a4paper,
+  left=2.5cm,
+  right=2.5cm,
+  top=2.5cm,
+  bottom=2.5cm
+}
+
+% Section formatting
+\renewcommand{\abstractname}{摘要}
+
+% Header/footer
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+
+% Title formatting
+\makeatletter
+\def\@maketitle{%
+  \newpage
+  \null
+  \vskip 2em%
+  \begin{center}%
+    {\LARGE \@title \par}%
+    \vskip 1.5em%
+    {\large
+      \lineskip .5em%
+      \begin{tabular}[t]{c}%
+        \@author
+      \end{tabular}\par}%
+    \vskip 1em%
+    {\large \@date}%
+  \end{center}%
+  \par
+  \vskip 1.5em}
+\makeatother
+
+% Citation style
+\setcitestyle{authoryear,round,semicolon,aysep={,},yysep={,}}
+
+\endinput

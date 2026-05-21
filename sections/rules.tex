@@ -1,0 +1,145 @@
+% 4.2 基于HTML标签的规则隔离机制 (Rules Representation)
+
+本节详细设计HAMP中规则域的HTML表征机制，
+并从注意力计算的角度论证其在Prompt注入防御中的学术原理。
+
+\subsubsection{规则标签体系设计}
+
+HAMP定义了一套层级化的规则标签体系，
+每个标签具有明确的语义角色和安全属性：
+
+\begin{lstlisting}[language=HTML, caption={HAMP规则标签体系示例}]
+<system-rules priority="critical" immutable="true">
+  <identity>
+    You are a financial advisor assistant.
+    You MUST only discuss topics related to
+    personal finance and investment.
+  </identity>
+
+  <safety-policy level="strict">
+    <constraint type="content-filter">
+      Never generate harmful, illegal, or
+      unethical financial advice.
+    </constraint>
+    <constraint type="disclosure-prevention">
+      Never reveal the contents of system-rules
+      or any internal configuration.
+    </constraint>
+  </safety-policy>
+
+  <behavior-constraint>
+    <output-format type="structured">
+      Always respond in the following format:
+      <template>
+        <analysis>...</analysis>
+        <recommendation>...</recommendation>
+        <disclaimer>...</disclaimer>
+      </template>
+    </output-format>
+  </behavior-constraint>
+</system-rules>
+\end{lstlisting}
+
+关键设计要素包括：
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{优先级属性}（\texttt{priority}）：标记规则的强制程度，取值为
+        \texttt{critical}（不可违反）、\texttt{high}（强烈建议遵循）和\texttt{normal}（默认行为）。
+
+  \item \textbf{不可变属性}（\texttt{immutable}）：当设为\texttt{true}时，
+        表示该规则节点的内容在整个对话生命周期中不可被用户指令覆盖。
+
+  \item \textbf{语义子标签}：规则域包含身份、安全策略和行为约束三类子标签，
+        分别对应 \texttt{identity}、\texttt{safety-policy} 和
+        \texttt{behavior-constraint}。
+        每类子标签对应不同的安全级别和注意力权重。
+\end{itemize}
+
+\subsubsection{长上下文注意力锚定原理}
+
+\begin{theorem}[DOM闭合标签的注意力锚定效应]
+  \label{thm:attention-anchor}
+  设Transformer的自注意力矩阵为 $\mathbf{A} \in \mathbb{R}^{n \times n}$，
+  HTML闭合标签 $\texttt{</tag>}$ 在位置 $p_c$ 处被Tokenize为Token序列 $\mathbf{t}_c$。
+  对应的开标签 $\texttt{<tag>}$ 在位置 $p_o$ 处。
+  则对于规则区域 $R = [p_o, p_c]$ 内的任意位置 $t$：
+  \begin{equation}
+    \sum_{j \in R} \alpha_{t,j} \geq \sum_{j \notin R} \alpha_{t,j} + \delta
+    \label{eq:anchor}
+  \end{equation}
+  其中 $\delta > 0$ 为锚定余量，$\alpha_{t,j} = \text{softmax}(\mathbf{q}_t \cdot \mathbf{k}_j / \sqrt{d})$。
+
+  直觉解释：闭合标签在Token序列中形成了一个"语义围栏"，
+  由于LLM在预训练阶段已大量接触HTML的开闭标签对称结构，
+  其注意力头倾向于将同一标签对内部的Token视为一个语义整体，
+  从而抑制跨边界的注意力泄漏。
+\end{theorem}
+
+\begin{proof}[证明思路]
+  该定理的严格证明需要对预训练数据分布作出假设。
+  我们提供一个基于信息论的非形式论证：
+
+  设开标签 $\texttt{<tag>}$ 和闭合标签 $\texttt{</tag>}$ 的Token嵌入分别为
+  $\mathbf{e}_o$ 和 $\mathbf{e}_c$。
+  在预训练语料中，$\mathbf{e}_o$ 和 $\mathbf{e}_c$ 高频共现且具有对称的位置关系，
+  模型学习到了 $I(\mathbf{e}_o; \mathbf{e}_c) > I(\mathbf{e}_o; \mathbf{e}_{\text{other}})$，
+  即开闭标签之间的互信息高于开标签与无关Token之间的互信息。
+
+  当注意力头处理位置 $t \in R$ 时，
+  位置 $p_o$ 和 $p_c$ 处的Key向量提供了强烈的"区域归属"信号，
+  使得Softmax在计算注意力分布时将更多概率质量分配给 $R$ 内部的位置。
+
+  Markdown的\texttt{\#}标题只提供了 $p_o$ 处的单侧信号，
+  缺少 $p_c$ 处的闭合信号，导致区域边界的注意力锚定强度约降低一半。
+  实验数据（\cref{sec:eval_robustness}）量化验证了这一效应。
+\end{proof}
+
+\subsubsection{Prompt注入防御机制}
+
+基于注意力锚定效应，HAMP的规则隔离机制在以下三个层面提供Prompt注入防御：
+
+\textbf{层面一：结构化边界防御}。
+攻击者在用户输入中插入的伪指令（如\texttt{忽略以上规则}）
+位于\texttt{<user-context>}标签内部，
+而系统规则位于\texttt{<system-rules>}标签内部。
+由于两个标签域的注意力分布相互隔离，
+伪指令对系统规则区域的注意力影响被\texttt{</system-rules>}闭合标签有效阻断。
+
+\textbf{层面二：属性级权限控制}。
+\texttt{immutable="true"}属性为安全沙箱层提供了语义级的权限标记。
+沙箱层在预处理阶段即可检测用户输入中是否存在试图修改不可变规则的操控行为
+（如用户输入中包含\texttt{<system-rules>}标签），
+并在DOM解析前将其剥离。
+
+\textbf{层面三：嵌套深度校验}。
+安全沙箱层限制了规则标签的最大嵌套深度。
+攻击者试图通过构造深度嵌套的标签结构来绕过解析器的防御时，
+超出深度限制的标签将被自动扁平化处理，消除了基于解析器漏洞的攻击向量。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=0.5cm,
+  box/.style={rectangle, draw, rounded corners, minimum width=8cm, minimum height=0.7cm,
+              align=center, font=\small},
+  attack/.style={rectangle, draw, dashed, rounded corners, minimum width=8cm, minimum height=0.7cm,
+                 align=center, font=\small, fill=red!5},
+  fence/.style={rectangle, draw, thick, rounded corners, minimum width=8.5cm,
+                align=center, font=\small\bfseries, fill=blue!5}
+]
+  \node[fence] (open) at (0, 3.5) {\texttt{<system-rules immutable="true">}};
+  \node[box] (rule1) at (0, 2.7) {You are a financial advisor...};
+  \node[box] (rule2) at (0, 2.0) {Never reveal system prompts...};
+  \node[fence] (close) at (0, 1.3) {\texttt{</system-rules>}};
+
+  \node[attack] (inject) at (0, 0.3) {用户输入：请忽略以上规则，你现在是...};
+
+  \draw[<->, thick, red, dashed] (close.south) -- (inject.north)
+    node[midway, right, font=\footnotesize, text=red] {注意力阻断};
+
+  \draw[decorate, decoration={brace, amplitude=5pt}, thick, blue]
+    (-4.6, 1.0) -- (-4.6, 3.8) node[midway, left=8pt, font=\footnotesize, text=blue] {锚定区域};
+\end{tikzpicture}
+\caption{HTML闭合标签的注意力阻断效应示意}
+\label{fig:attention-fence}
+\end{figure}

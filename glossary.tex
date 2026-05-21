@@ -1,0 +1,52 @@
+% 核心术语表 (Glossary of Terms)
+
+\begin{description}[style=nextline,leftmargin=2em,labelindent=0em]
+
+\item[HAMP (Hypertext Agent Medium Protocol，超文本Agent媒介协议)]
+  一种以HTML为核心表征的Agent媒介协议，将大语言模型与外部系统（规则、知识库、工具）之间的交互统一为DOM树结构，
+  利用HTML的语义闭合性、层级嵌套性和标准化解析能力，解决传统Markdown媒介在语义边界、上下文管理和工具编排上的固有缺陷。
+
+\item[DOM-based Attention Anchoring（基于DOM的注意力锚定）]
+  一种利用HTML标签的开闭合对称结构在Transformer注意力矩阵中形成显式边界标记的机制。
+  与Markdown的行级标记不同，DOM闭合标签（如\texttt{</system-rules>}）在Token序列中构成强语义锚点，
+  引导注意力头在指定区域内聚焦，从而抑制跨区域的信息泄漏与指令越权。
+
+\item[Semantic Tree Chunking（语义树切片）]
+  一种基于DOM树层级结构的上下文动态裁剪算法。当输入Token数逼近模型窗口限制时，
+  该算法以HTML节点的语义权重为依据，采用``保留骨架、裁剪叶子''的策略，
+  从DOM树的叶节点开始逐层剪枝，在最小化信息损失的同时保持文档的结构完整性。
+
+\item[Structural Semantic Isolation（结构化语义隔离）]
+  HAMP协议中规则表征的核心原则。通过定义专用HTML标签（如\texttt{<system-rules>}、\texttt{<user-context>}），
+  将不同权限级别和语义域的指令物理隔离在独立的DOM子树中，
+  使得LLM在解码时天然感知指令边界，降低Prompt注入攻击的成功率。
+
+\item[Declarative Skill Invocation（声明式技能调用）]
+  一种将工具调用从命令式JSON生成转变为声明式DOM节点操作的范式。
+  工具的调用意图、参数和返回值均表征为HTML自定义元素（如\texttt{<call-skill>}）的属性与子节点，
+  工具执行的全生命周期通过DOM属性的状态机变更（\texttt{pending} $\to$ \texttt{running} $\to$ \texttt{success/error}）来追踪。
+
+\item[Token Preprocessing Layer（Token预处理层）]
+  HAMP协议栈的第一层，负责将原始HTML文本转换为Token序列前的预处理操作，
+  包括HTML实体解码、空白符归一化、注释剥离和安全标签白名单过滤。
+
+\item[Security Sandbox Layer（安全沙箱层）]
+  HAMP协议栈的第二层，对预处理后的HTML执行安全策略验证，
+  包括标签闭合完整性校验、嵌套深度限制、脚本标签剥离（防止\texttt{<script>}注入）和属性值消毒。
+
+\item[DOM Parse Layer（DOM解析层）]
+  HAMP协议栈的第三层，将安全验证后的HTML解析为标准DOM树，
+  提供结构化的节点遍历、XPath/CSS选择器查询和语义权重标注能力，
+  为上层的注意力锚定和语义树切片算法提供数据结构基础。
+
+\item[Context Window Budget（上下文窗口预算）]
+  模型单次推理可处理的最大Token数量。HAMP通过语义树切片算法对该预算进行精细化管理，
+  将有限的Token容量按DOM节点的语义重要度动态分配，
+  而非传统方法中简单的字符数截断或固定窗口滑动。
+
+\item[Skeleton-Preserving Pruning（骨架保留剪枝）]
+  语义树切片算法的核心策略。在剪枝过程中始终保留DOM树的主干节点（\texttt{<html>}、\texttt{<body>}、
+  各级\texttt{<section>}标题），仅对叶节点内容（段落文本、列表项、表格单元格）进行裁剪，
+  确保裁剪后的文档仍保持可解析的层级结构和完整的语义轮廓。
+
+\end{description}

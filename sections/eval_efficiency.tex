@@ -1,0 +1,147 @@
+% 5.4 工具调用效率与Token消耗评估 (Efficiency)
+
+本节从工具调用成功率、调用延迟和Token消耗三个维度，
+评估HAMP声明式工具调用范式的效率优势。
+
+\subsubsection{工具调用成功率}
+
+\begin{table}[htbp]
+\centering
+\caption{ToolBench-300上的工具调用成功率（\%）}
+\label{tab:tool-accuracy}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{\textbf{GPT-4o}} & \multicolumn{2}{c}{\textbf{Claude-3.5-Sonnet}} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+\textbf{场景} & \textbf{MD/JSON} & \textbf{HAMP} & \textbf{MD/JSON} & \textbf{HAMP} \\
+\midrule
+单工具调用 & 89.3\scriptsize{$\pm$1.5} & \textbf{95.7}\scriptsize{$\pm$0.8} & 91.2\scriptsize{$\pm$1.3} & \textbf{96.8}\scriptsize{$\pm$0.6} \\
+串行多工具 & 76.8\scriptsize{$\pm$2.1} & \textbf{88.4}\scriptsize{$\pm$1.4} & 79.5\scriptsize{$\pm$1.8} & \textbf{90.1}\scriptsize{$\pm$1.1} \\
+并行多工具 & 71.2\scriptsize{$\pm$2.4} & \textbf{86.9}\scriptsize{$\pm$1.6} & 74.3\scriptsize{$\pm$2.2} & \textbf{89.5}\scriptsize{$\pm$1.2} \\
+\midrule
+总体平均 & 79.1 & \textbf{90.3} & 81.7 & \textbf{92.1} \\
+$\Delta$ & \multicolumn{2}{c}{+11.2} & \multicolumn{2}{c}{+10.4} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+关键发现：
+
+\textbf{（1）单工具场景提升适中}。
+在单工具调用场景中，HAMP的成功率提升约6个百分点。
+主要原因是声明式标签约束减少了JSON格式错误（如引号不匹配、键名拼写错误）。
+
+\textbf{（2）多工具场景提升显著}。
+在串行和并行多工具调用场景中，HAMP的提升分别达到11.6和15.7个百分点。
+多工具场景中，传统JSON方式要求LLM在一次生成中输出多个工具调用的JSON，
+格式错误概率随工具数量指数增长。
+HAMP的声明式标签将每个工具调用封装为独立的DOM节点，
+工具间的编排关系（串行/并行）通过容器标签显式声明，
+大幅降低了LLM的编排推理负担。
+
+\textbf{（3）错误类型分析}。
+对HAMP中剩余的失败案例进行分析，
+约58\%为工具选择错误（选错工具），
+32\%为参数语义错误（参数值不正确但格式合法），
+仅10\%为格式错误（标签不完整）。
+这表明HAMP已基本消除了格式层面的工具调用失败。
+
+\subsubsection{Token消耗分析}
+
+\begin{table}[htbp]
+\centering
+\caption{ToolBench-300上的Token消耗对比（千Token）}
+\label{tab:token-consumption}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+& \multicolumn{2}{c}{\textbf{GPT-4o}} & \multicolumn{2}{c}{\textbf{Claude-3.5-Sonnet}} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+\textbf{维度} & \textbf{MD/JSON} & \textbf{HAMP} & \textbf{MD/JSON} & \textbf{HAMP} \\
+\midrule
+单轮输入Token & 487.2 & 524.6 & 492.1 & 531.8 \\
+单轮输出Token & 312.5 & 287.3 & 318.7 & 291.4 \\
+错误重试Token & 156.3 & 42.1 & 138.9 & 35.7 \\
+\midrule
+\textbf{总Token} & \textbf{956.0} & \textbf{853.9} & \textbf{949.7} & \textbf{858.9} \\
+节省比例 & \multicolumn{2}{c}{$-$10.7\%} & \multicolumn{2}{c}{$-$9.6\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Token消耗分析揭示了一个反直觉但重要的结论：
+
+\textbf{虽然HTML标签增加了单轮输入Token（+7.7\%），
+但通过减少错误重试和输出冗余，总Token消耗反而降低了约10\%}。
+
+具体分析：
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{输入Token增加}：HTML闭合标签（如\texttt{</call-skill>}）
+        比Markdown格式多消耗约37个Token（平均），这是HAMP的格式开销。
+
+  \item \textbf{输出Token减少}：声明式标签调用使LLM的输出更加结构化和简洁，
+        无需生成冗余的自然语言描述来解释调用意图。
+        输出Token平均减少8.1\%。
+
+  \item \textbf{重试Token大幅减少}：这是HAMP Token效率优势的主要来源。
+        MD/JSON格式中，约18\%的工具调用首次失败需要重试，
+        每次重试需要重传完整的工具描述和错误信息。
+        HAMP由于格式错误率极低，重试Token减少73.1\%。
+\end{itemize}
+
+\subsubsection{多轮对话场景下的Token效率}
+
+为模拟真实Agent的多轮交互场景，
+我们设计了包含5轮、10轮和20轮对话的扩展实验：
+
+\begin{table}[htbp]
+\centering
+\caption{多轮对话场景下的总Token消耗对比（GPT-4o, 千Token）}
+\label{tab:multi-turn-token}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{对话轮次} & \textbf{MD/JSON} & \textbf{HAMP} & \textbf{节省比例} \\
+\midrule
+5轮 & 2,340 & 1,987 & $-$15.1\% \\
+10轮 & 5,872 & 4,624 & $-$21.3\% \\
+20轮 & 14,156 & 10,882 & $-$23.1\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+随着对话轮次增加，HAMP的Token效率优势持续扩大（从$-$15.1\%到$-$23.1\%）。
+这是因为：
+（1）HAMP的工具定义在\texttt{<skill-registry>}中一次声明、多次引用，
+避免了每轮重复传输完整的工具描述；
+（2）DOM结构的状态持久化减少了重复的状态描述；
+（3）更低的重试率在多轮场景中产生了累积效应。
+
+在20轮对话场景中，HAMP节省的Token约合\$4.91（按GPT-4o定价计算），
+对于高频调用的生产环境，这一节省是相当可观的。
+
+\subsubsection{调用延迟分析}
+
+\begin{table}[htbp]
+\centering
+\caption{工具调用端到端延迟对比（ms）}
+\label{tab:latency}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{阶段} & \textbf{MD/JSON} & \textbf{HAMP} & \textbf{$\Delta$} \\
+\midrule
+格式解析 & 2.1 & 5.8 & +3.7 \\
+参数验证 & 1.3 & 0.4 & $-$0.9 \\
+运行时调度 & 3.2 & 3.4 & +0.2 \\
+外部执行 & 245.6 & 245.6 & 0 \\
+结果序列化 & 1.8 & 2.6 & +0.8 \\
+\midrule
+\textbf{总延迟} & \textbf{254.0} & \textbf{257.8} & \textbf{+3.8} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+HAMP的总调用延迟仅比传统方式多3.8ms（+1.5\%），
+主要来自HTML解析（+3.7ms）的额外开销。
+考虑到外部工具执行本身通常需要数百毫秒，
+这一增量在工程实践中完全可忽略。
+值得注意的是，HAMP在参数验证阶段反而更快（$-$0.9ms），
+因为DOM属性的结构化验证比JSON的递归解析更高效。

@@ -1,0 +1,23 @@
+\begin{tikzpicture}[
+  layer/.style={rectangle, draw, rounded corners=3pt, minimum width=12cm, minimum height=1.2cm,
+                align=center, font=\small},
+  arrow/.style={->, thick, >=stealth},
+  label/.style={font=\footnotesize\itshape, text=gray}
+]
+  \node[layer, fill=blue!8] (l4) at (0, 4.5) {\textbf{第四层：LLM推理核心} (LLM Inference Core)\\注意力锚定 $\cdot$ 结构感知解码 $\cdot$ 输出约束};
+  \node[layer, fill=green!8] (l3) at (0, 3.0) {\textbf{第三层：DOM解析层} (DOM Parse Layer)\\DOM树构建 $\cdot$ XPath/CSS查询 $\cdot$ 语义权重标注};
+  \node[layer, fill=orange!8] (l2) at (0, 1.5) {\textbf{第二层：安全沙箱层} (Security Sandbox Layer)\\标签白名单 $\cdot$ 闭合校验 $\cdot$ 深度限制 $\cdot$ 脚本剥离};
+  \node[layer, fill=red!8] (l1) at (0, 0) {\textbf{第一层：Token预处理层} (Token Preprocessing Layer)\\实体解码 $\cdot$ 空白归一化 $\cdot$ 注释剥离 $\cdot$ 标签归一化};
+
+  \node[label] (input) at (0, -1.2) {原始HTML输入（Rules / Knowledge / Skills）};
+  \node[label] (output) at (0, 5.7) {结构化推理输出（含DOM标注的Token序列）};
+
+  \draw[arrow] (input) -- (l1);
+  \draw[arrow] (l1) -- (l2);
+  \draw[arrow] (l2) -- (l3);
+  \draw[arrow] (l3) -- (l4);
+  \draw[arrow] (l4) -- (output);
+
+  \node[label, rotate=90] at (6.8, 2.25) {HAMP 协议栈};
+  \draw[decorate, decoration={brace, amplitude=5pt, mirror}] (6.3, -0.3) -- (6.3, 4.8);
+\end{tikzpicture}

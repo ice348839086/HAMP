@@ -1,0 +1,142 @@
+% 4.3 基于DOM树的智能RAG检索算法 (Knowledge Base Chunking)
+
+本节设计HAMP的核心算法——语义树切片算法（Semantic Tree Chunking, STC），
+并给出其形式化定义、伪代码描述和复杂度分析。
+
+\subsubsection{问题形式化}
+
+\begin{definition}[语义树切片问题]
+  \label{def:stc-problem}
+  给定：
+  \begin{itemize}
+    \item 文档DOM树 $T = (V, E)$，其中 $V$ 为节点集合，$E$ 为边集合
+    \item 节点Token计数函数 $\tau: V \to \mathbb{N}$，$\tau(v)$ 为节点 $v$ 的文本Token数
+    \item 节点语义权重函数 $w: V \to [0, 1]$，$w(v)$ 表示节点 $v$ 的信息重要度
+    \item Token预算 $B \in \mathbb{N}$（模型上下文窗口限制）
+  \end{itemize}
+  目标：找到子树集合 $\mathcal{S} = \{T_1, T_2, \ldots, T_k\}$，使得：
+  \begin{equation}
+    \max_{\mathcal{S}} \sum_{i=1}^{k} \sum_{v \in T_i} w(v) \cdot \tau(v)
+    \quad \text{s.t.} \quad \sum_{i=1}^{k} \sum_{v \in T_i} \tau(v) \leq B
+    \label{eq:stc-objective}
+  \end{equation}
+  且每个子树 $T_i$ 保持\textbf{结构完整性}：对于 $T_i$ 中的任意节点 $v$，
+  从根节点到 $v$ 的路径上的所有祖先节点的标签信息必须保留。
+\end{definition}
+
+\subsubsection{语义权重计算}
+
+节点的语义权重 $w(v)$ 由以下因素综合计算：
+
+\begin{equation}
+  w(v) = \lambda_1 \cdot w_{\text{struct}}(v) + \lambda_2 \cdot w_{\text{depth}}(v) + \lambda_3 \cdot w_{\text{query}}(v)
+  \label{eq:weight}
+\end{equation}
+
+其中：
+\begin{itemize}[leftmargin=2em]
+  \item $w_{\text{struct}}(v)$：结构权重，基于HTML标签类型。
+        标题标签（\texttt{<h1>}-\texttt{<h6>}）权重最高，
+        段落（\texttt{<p>}）次之，装饰性标签（\texttt{<div>}、\texttt{<span>}）最低。
+        形式化为：
+        \begin{equation}
+          w_{\text{struct}}(v) = \begin{cases}
+            1.0 & \text{if } \text{tag}(v) \in \{\texttt{h1}, \ldots, \texttt{h6}\} \\
+            0.8 & \text{if } \text{tag}(v) \in \{\texttt{p}, \texttt{li}, \texttt{th}, \texttt{td}\} \\
+            0.6 & \text{if } \text{tag}(v) \in \{\texttt{pre}, \texttt{code}, \texttt{blockquote}\} \\
+            0.3 & \text{otherwise}
+          \end{cases}
+        \end{equation}
+
+  \item $w_{\text{depth}}(v)$：深度衰减权重，$w_{\text{depth}}(v) = \gamma^{d(v)}$，
+        其中 $d(v)$ 为节点深度，$\gamma \in (0, 1)$ 为衰减系数（默认0.95）。
+        深层节点权重递减，体现"叶子可裁剪"的策略。
+
+  \item $w_{\text{query}}(v)$：查询相关性权重，
+        通过计算节点文本与用户查询的余弦相似度获得：
+        $w_{\text{query}}(v) = \cos(\text{embed}(v), \text{embed}(q))$。
+\end{itemize}
+
+超参数 $\lambda_1, \lambda_2, \lambda_3$ 满足 $\sum_i \lambda_i = 1$，
+默认取 $\lambda_1 = 0.3, \lambda_2 = 0.2, \lambda_3 = 0.5$。
+
+\subsubsection{骨架保留剪枝算法}
+
+\begin{algorithm}[htbp]
+\caption{语义树切片算法（Semantic Tree Chunking）}
+\label{alg:stc}
+\begin{algorithmic}[1]
+\REQUIRE DOM树 $T = (V, E)$，Token预算 $B$，权重函数 $w$
+\ENSURE 裁剪后的子树集合 $\mathcal{S}$
+\STATE $\tau_{\text{total}} \gets \sum_{v \in V} \tau(v)$ \COMMENT{计算总Token数}
+\IF{$\tau_{\text{total}} \leq B$}
+  \RETURN $\{T\}$ \COMMENT{无需裁剪}
+\ENDIF
+\STATE $\mathcal{S} \gets \emptyset$
+\STATE $\text{skeleton} \gets \text{ExtractSkeleton}(T)$ \COMMENT{提取骨架节点}
+\STATE $\tau_{\text{skeleton}} \gets \sum_{v \in \text{skeleton}} \tau(v)$
+\STATE $B_{\text{content}} \gets B - \tau_{\text{skeleton}}$ \COMMENT{可用内容预算}
+\STATE $\text{leaves} \gets \text{GetLeafNodes}(T)$
+\STATE 按 $w(v)$ 降序排列 $\text{leaves}$
+\STATE $\tau_{\text{used}} \gets 0$
+\FOR{$v$ in $\text{leaves}$}
+  \IF{$\tau_{\text{used}} + \tau(v) \leq B_{\text{content}}$}
+    \STATE 标记 $v$ 为保留
+    \STATE $\tau_{\text{used}} \gets \tau_{\text{used}} + \tau(v)$
+  \ELSE
+    \STATE $\tau_{\text{remain}} \gets B_{\text{content}} - \tau_{\text{used}}$
+    \IF{$\tau_{\text{remain}} > \tau_{\text{min}}$}
+      \STATE 截断 $v$ 的文本至 $\tau_{\text{remain}}$ 个Token，附加省略标记
+      \STATE $\tau_{\text{used}} \gets B_{\text{content}}$
+    \ENDIF
+    \STATE \textbf{break}
+  \ENDIF
+\ENDFOR
+\STATE $T' \gets \text{Reconstruct}(T, \text{skeleton}, \text{保留节点集合})$
+\STATE $\mathcal{S} \gets \text{SplitBySection}(T')$ \COMMENT{按顶层section切分}
+\FOR{$T_i$ in $\mathcal{S}$}
+  \STATE 为 $T_i$ 添加面包屑路径 $\text{path}(T_i)$
+\ENDFOR
+\RETURN $\mathcal{S}$
+\end{algorithmic}
+\end{algorithm}
+
+\textbf{骨架提取}（\textsc{ExtractSkeleton}）：
+骨架节点定义为DOM树中所有非叶节点以及所有标题节点（\texttt{<h1>}-\texttt{<h6>}）。
+骨架保留的设计确保了裁剪后的文档仍保持完整的层级结构轮廓，
+LLM可以从骨架中推断出被裁剪内容的主题和组织方式。
+
+\textbf{面包屑路径}（Breadcrumb Path）：
+每个切片的头部附加从根节点到当前切片根节点的DOM路径，格式为：
+
+\begin{lstlisting}[language=HTML, caption={切片面包屑路径示例}]
+<!-- breadcrumb: html > body > article > section#chapter3
+                > section#3.2 -->
+<section id="3.2">
+  <h3>3.2 Implementation Details</h3>
+  <p>The core algorithm processes...</p>
+</section>
+\end{lstlisting}
+
+面包屑路径使得RAG检索系统在召回切片后，
+能够在不加载全文的情况下恢复切片的上下文位置，
+为LLM提供层级语义的先验信息。
+
+\subsubsection{复杂度分析}
+
+\begin{proposition}[STC算法复杂度]
+  语义树切片算法的时间复杂度为 $O(|V| \log |V|)$，空间复杂度为 $O(|V|)$。
+\end{proposition}
+
+\begin{proof}
+  骨架提取需要一次DFS遍历，时间复杂度 $O(|V|)$。
+  叶节点按权重排序的复杂度为 $O(|L| \log |L|)$，其中 $|L|$ 为叶节点数，$|L| \leq |V|$。
+  贪心选择过程为 $O(|L|)$。
+  树重构需要一次遍历，$O(|V|)$。
+  总时间复杂度为 $O(|V| \log |V|)$。
+  空间复杂度由DOM树存储和排序辅助空间决定，为 $O(|V|)$。
+\end{proof}
+
+与传统固定窗口切片的 $O(n)$ 时间复杂度（$n$ 为字符数）相比，
+STC的复杂度略高，但 $|V|$（DOM节点数）通常远小于 $n$（字符数），
+实际运行时间在毫秒级别。

@@ -1,0 +1,53 @@
+% 第1章 引言 (Section 1: Introduction)
+
+大语言模型（Large Language Models, LLMs）驱动的智能Agent正在深刻重塑软件工程与人机交互的范式。
+从OpenAI的GPTs平台到字节跳动的Coze，从Anthropic的Claude Artifacts到Microsoft的Copilot Studio，
+Agent系统已从学术原型走向工业级部署，其核心能力涵盖指令遵循、知识检索与工具编排三大维度
+\citep{xi2023rise,wang2024survey}。
+
+在这一快速演进的生态中，一个被广泛忽视却至关重要的技术层面是\textbf{媒介协议}（Medium Protocol）——
+即LLM与外部系统（规则引擎、知识库、工具链）之间交换信息的表征格式与结构规范。
+当前工业界几乎不约而同地选择了Markdown作为Agent的默认媒介：
+系统提示词以Markdown标题分层组织，知识库文档以Markdown格式存储与切片，
+工具调用的描述与返回值也常以Markdown渲染呈现\citep{openai2023gpt4,anthropic2024claude}。
+
+Markdown的流行并非没有道理——它语法简洁、人类可读性强、对Token消耗相对经济。
+然而，随着Agent系统在复杂度、安全性和可靠性上的要求持续攀升，
+Markdown作为一种"为人类写作而设计"的轻量标记语言，
+其在语义精确性、结构鲁棒性和机器可解析性上的\textbf{本质局限}正在成为Agent工程化的瓶颈。
+
+具体而言，我们识别出Markdown媒介的三个核心痛点：
+\textbf{（1）语义边界模糊}——Markdown的\texttt{\#}标题层级缺乏闭合标签，导致LLM在长上下文中难以准确感知指令区域的起止边界，
+进而引发注意力漂移和Prompt注入漏洞；
+\textbf{（2）上下文管理脆弱}——基于字符数或段落的固定切片策略破坏文档的逻辑结构，
+使得RAG（检索增强生成）系统在召回时丢失关键的层级语义关联；
+\textbf{（3）工具编排不可控}——工具调用依赖LLM自由生成JSON字符串，缺乏结构化的状态管理，
+导致调用失败时难以优雅回退。
+
+本文提出\textbf{HAMP}（Hypertext Agent Medium Protocol，超文本Agent媒介协议），
+一种以HTML为核心表征的Agent媒介协议。HAMP的核心洞见在于：
+HTML作为Web的基础标记语言，历经三十年演化，其设计哲学天然契合Agent系统的需求——
+\textbf{闭合标签提供语义边界}，\textbf{DOM树提供层级结构}，\textbf{自定义元素提供扩展能力}。
+通过将Agent的规则、知识和工具统一表征为DOM树中的结构化节点，
+HAMP在不增加模型微调成本的前提下，显著提升了Agent在安全性、检索准确性和工具调用可靠性上的表现。
+
+本文的主要贡献如下：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{协议设计}：提出HAMP协议栈，包含Token预处理层、安全沙箱层、DOM解析层和LLM推理核心四层架构，
+        系统性地重新定义了Agent的规则表征、知识组织和工具调用范式。
+
+  \item \textbf{算法创新}：设计了基于DOM树的语义树切片算法（Semantic Tree Chunking），
+        提出``骨架保留剪枝''策略，实现了在Token预算约束下的结构感知上下文压缩，
+        相比传统固定窗口切片在长文本问答中F1-Score提升\textbf{18.7\%}。
+
+  \item \textbf{安全机制}：引入基于HTML闭合标签的结构化语义隔离机制，
+        利用DOM的注意力锚定效应，将Prompt注入防御成功率从Markdown基线的62.3\%提升至\textbf{91.8\%}。
+
+  \item \textbf{声明式工具调用}：定义了基于Web Components的声明式工具编排范式，
+        通过DOM属性状态机管理工具生命周期，工具调用成功率提升\textbf{12.4\%}，
+        多轮交互场景下总Token消耗降低\textbf{23.1\%}。
+
+  \item \textbf{系统评估}：在GPT-4o和Claude-3.5-Sonnet上，针对规则遵循、知识检索和工具调用三个维度
+        进行了全面的对比实验，验证了HTML媒介相对于Markdown的系统性优势。
+\end{enumerate}

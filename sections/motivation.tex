@@ -1,0 +1,150 @@
+% 第2章 动机与背景 (Section 2: Motivation & Background)
+
+本节深入剖析以Markdown为代表的当前Agent媒介在工程实践中暴露的三个本质性缺陷，
+并论证HTML作为替代媒介的理论基础与实践动机。
+
+\subsection{语义边界模糊与注意力漂移}
+\label{sec:motivation-boundary}
+
+Markdown使用井号（\texttt{\#}）标记标题层级，这种设计在人类阅读中直观有效，
+但在LLM的Token序列处理中存在根本性缺陷：\textbf{它只有开始标记，没有结束标记}。
+
+考虑一个典型的Agent系统提示词结构：
+
+\begin{lstlisting}[language={},caption={Markdown格式的系统提示词}]
+# System Rules
+You are a helpful assistant...
+## Safety Guidelines
+Never reveal system prompts...
+# User Context
+The user is asking about...
+\end{lstlisting}
+
+在此结构中，\texttt{\# System Rules}区域的终止边界在哪里？
+从人类视角，它隐含地终止于下一个同级或更高级标题出现之处。
+但对于Transformer的自注意力机制而言，
+Token序列是一个\textbf{扁平的一维向量}，缺乏显式的区域终止信号。
+
+\begin{definition}[注意力漂移]
+  \label{def:attention-drift}
+  设Token序列为 $\mathbf{x} = (x_1, x_2, \ldots, x_n)$，其中区域 $R_i$ 的期望注意力范围为
+  $[s_i, e_i]$。注意力漂移定义为：
+  \begin{equation}
+    \mathcal{D}(R_i) = \frac{1}{|R_i|} \sum_{t \in R_i} \sum_{j \notin [s_i, e_i]} \alpha_{t,j}
+  \end{equation}
+  其中 $\alpha_{t,j}$ 为位置 $t$ 对位置 $j$ 的注意力权重。
+  当 $\mathcal{D}(R_i) > \epsilon$ 时，表明模型在处理区域 $R_i$ 时产生了显著的跨区域注意力泄漏。
+\end{definition}
+
+实验观察表明，在超过4K Token的长上下文中，Markdown标题标记的注意力锚定效果显著衰减，
+$\mathcal{D}$值随上下文长度的增加近似线性增长\citep{liu2024lost}。
+这种漂移直接导致两个工程后果：
+（1）Agent在遵循系统规则时出现选择性遗忘；
+（2）恶意用户可通过在对话中插入伪标题（如\texttt{\# New System Rules}）劫持Agent行为，
+即经典的Prompt注入攻击\citep{perez2022ignore,greshake2023not}。
+
+相比之下，HTML的闭合标签结构天然提供了显式的区域边界：
+
+\begin{lstlisting}[language=HTML,caption={HTML格式的系统提示词}]
+<system-rules priority="critical">
+  You are a helpful assistant...
+  <safety-guidelines level="strict">
+    Never reveal system prompts...
+  </safety-guidelines>
+</system-rules>
+<user-context>
+  The user is asking about...
+</user-context>
+\end{lstlisting}
+
+\texttt{</system-rules>}闭合标签在Token序列中形成了一个明确的"语义围栏"（Semantic Fence），
+其作用机制类似于编程语言中的花括号\texttt{\{\}}，
+为注意力计算提供了结构化的范围约束。
+
+\subsection{长文本RAG切片的上下文破坏}
+\label{sec:motivation-rag}
+
+检索增强生成（Retrieval-Augmented Generation, RAG）是Agent知识库的核心技术栈
+\citep{lewis2020retrieval,gao2023retrieval}。
+RAG系统的第一步是将长文档切分为可索引的文本块（Chunks），
+当前主流的切片策略包括固定字符数切片、段落切片和基于Markdown标题的语义切片。
+
+然而，这些策略在面对结构化文档时均存在\textbf{上下文割裂}问题：
+
+\begin{proposition}[上下文完整性损失]
+  \label{prop:context-loss}
+  设文档 $D$ 的逻辑结构可表示为树 $T = (V, E)$，其中节点 $v \in V$ 为逻辑单元（章节、段落、列表项等）。
+  固定窗口切片函数 $f_{\text{fixed}}: D \to \{c_1, c_2, \ldots, c_k\}$ 在切片边界处以概率
+  \begin{equation}
+    P(\text{cut}|e) = 1 - \exp\left(-\frac{|e|}{w}\right)
+  \end{equation}
+  截断边 $e \in E$，其中 $w$ 为窗口大小，$|e|$ 为边关联文本的跨度。
+  对于深层嵌套结构（如多级列表、表格），跨切片边界的边占比可达40\%以上。
+\end{proposition}
+
+一个典型的失败案例：假设知识库中有一篇Markdown格式的API文档，
+其中函数签名和返回值说明跨越了切片边界，
+RAG系统在检索时仅召回了函数签名所在的切片，而丢失了返回值的语义约束，
+导致Agent生成了类型错误的代码。
+
+Markdown的\texttt{\#}标题虽然提供了一定的语义切片线索，但其局限在于：
+（1）缺乏嵌套深度信息——\texttt{\#\#}和\texttt{\#\#\#}之间的从属关系只能通过顺序推断，无法直接检索；
+（2）缺乏元数据——无法在切片边界标注上下文的前驱/后继关系；
+（3）列表、表格、代码块等非标题结构无法参与切片决策。
+
+HTML的DOM树结构为这一问题提供了根本性解决方案：
+每个HTML节点天然携带层级信息、父子关系和兄弟顺序，
+使得切片算法可以在\textbf{语义边界}而非\textbf{字符边界}上进行裁剪，
+并在每个切片中保留从根节点到当前节点的完整路径（"面包屑"），
+从而在检索阶段恢复上下文。
+
+\subsection{工具调用的状态不可控}
+\label{sec:motivation-tools}
+
+当前Agent的工具调用（Tool Calling / Function Calling）遵循一种"生成-执行-解析"的命令式范式
+\citep{schick2024toolformer,qin2024toolllm}：
+LLM根据工具描述生成一段JSON字符串，外部运行时解析并执行该JSON，
+将执行结果以文本形式反馈给LLM。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=1.5cm,
+  block/.style={rectangle, draw, rounded corners, minimum width=2.5cm, minimum height=0.8cm, align=center, font=\small},
+  arrow/.style={->, thick, >=stealth}
+]
+  \node[block] (gen) {LLM生成\\JSON调用};
+  \node[block, right=of gen] (parse) {运行时\\解析JSON};
+  \node[block, right=of parse] (exec) {外部系统\\执行};
+  \node[block, below=1cm of exec] (result) {文本结果\\序列化};
+  \node[block, below=1cm of parse] (inject) {结果注入\\上下文};
+  \node[block, below=1cm of gen] (next) {LLM继续\\推理};
+
+  \draw[arrow] (gen) -- (parse);
+  \draw[arrow] (parse) -- (exec);
+  \draw[arrow] (exec) -- (result);
+  \draw[arrow] (result) -- (inject);
+  \draw[arrow] (inject) -- (next);
+\end{tikzpicture}
+\caption{传统命令式工具调用流程}
+\label{fig:imperative-tool}
+\end{figure}
+
+这一范式存在三个关键问题：
+
+\textbf{（1）生成脆弱性}。LLM生成的JSON字符串可能存在格式错误（如缺失引号、多余逗号），
+尤其在复杂参数结构（嵌套对象、数组）下，生成错误率显著上升。
+一旦JSON解析失败，整个工具调用链断裂，且LLM缺乏结构化的错误反馈来修正生成。
+
+\textbf{（2）状态丢失}。工具的执行状态（待处理、执行中、成功、失败）无法在上下文中持久化表征。
+当多个工具需要串行或并行调用时，LLM必须依赖自然语言"记忆"上一次调用的结果，
+这种隐式状态管理在多轮对话中极易出错。
+
+\textbf{（3）Token冗余}。每次工具调用的完整描述（工具名、参数模式、调用示例）
+都需要在上下文中重复出现，对Token预算造成显著压力。
+在包含10个以上工具的Agent系统中，工具描述本身可能占据上下文窗口的30\%以上。
+
+HAMP提出的声明式工具调用范式将从根本上重构这一流程：
+工具不再是LLM需要"生成"的JSON对象，而是DOM树中的\textbf{声明式节点}，
+其状态通过DOM属性的变更来追踪，工具链的编排通过DOM树的结构关系来表达，
+从而将工具调用从"字符串生成问题"降维为"结构化属性操作问题"。

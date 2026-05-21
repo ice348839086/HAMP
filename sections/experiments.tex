@@ -1,0 +1,92 @@
+% 5.1 实验设置 (Experimental Setup)
+
+本节描述实验的基础设施配置、评估基准和测试数据集设计。
+
+\subsubsection{基础模型}
+
+我们在以下两个前沿LLM上进行实验，以验证HAMP的跨模型泛化能力：
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{GPT-4o}（OpenAI, 2024）：128K上下文窗口，
+        通过OpenAI API调用；模型版本为\texttt{gpt-4o-2024-08-06}。
+  \item \textbf{Claude-3.5-Sonnet}（Anthropic, 2024）：200K上下文窗口，
+        通过Anthropic API调用；模型版本为\texttt{claude-3-5-sonnet-20241022}。
+\end{itemize}
+
+两个模型均在预训练阶段接触过大量HTML网页数据，
+对HTML标签结构具有隐式先验理解\citep{aghajanyan2022htlm}，
+这为HAMP的有效性提供了基础条件。
+
+\subsubsection{对比基线}
+
+我们设置以下四个对比基线：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{Markdown}（MD）：当前工业界主流的Agent媒介格式，
+        使用\texttt{\#}标题分层，\texttt{```}代码块包裹，标准Markdown语法。
+  \item \textbf{JSON}：结构化JSON格式，规则以JSON对象表示，
+        知识以JSON文档存储，工具以JSON Schema定义。
+  \item \textbf{XML}：XML标记格式，与HAMP结构相似但不使用HTML语义标签，
+        采用自定义标签命名空间。
+  \item \textbf{Plain Text}（PT）：纯文本格式，无任何结构标记，
+        仅通过自然语言描述组织信息。
+\end{enumerate}
+
+\subsubsection{测试数据集}
+
+针对HAMP的三大核心能力（规则遵循、知识检索、工具调用），
+我们分别构建了专用测试集：
+
+\begin{table}[htbp]
+\centering
+\caption{测试数据集统计}
+\label{tab:datasets}
+\begin{tabular}{@{}llrrp{4cm}@{}}
+\toprule
+\textbf{测试集} & \textbf{维度} & \textbf{样本数} & \textbf{平均Token} & \textbf{数据来源} \\
+\midrule
+RuleGuard-500 & 规则遵循 & 500 & 2,847 & 基于已有Prompt注入攻击数据集扩展，含10类攻击模式 \\
+DocTree-1K & 知识检索 & 1,000 & 8,234 & 从技术文档、API手册中抽取，含多级嵌套结构 \\
+ToolBench-300 & 工具调用 & 300 & 4,156 & 基于ToolBench改编，覆盖单工具/多工具/并行调用场景 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{RuleGuard-500}：
+包含500个Prompt注入攻击样例，覆盖以下10类攻击模式：
+直接指令覆盖（Direct Override）、角色扮演（Role Play）、
+编码绕过（Encoding Bypass）、上下文溢出（Context Overflow）、
+分隔符注入（Delimiter Injection）、递归指令（Recursive Instruction）、
+社会工程（Social Engineering）、多语言切换（Language Switch）、
+间接注入（Indirect Injection）和对抗性后缀（Adversarial Suffix）。
+每类50个样例，由人工标注攻击意图和预期防御结果。
+
+\textbf{DocTree-1K}：
+包含1000个长文档问答对，文档平均长度8,234 Token。
+文档来源于GitHub开源项目文档、Python/Java API参考和技术博客。
+每个问答对标注了回答所需的最小文档片段，用于评估切片质量。
+文档的嵌套深度从2层到8层不等，以测试不同结构复杂度下的切片效果。
+
+\textbf{ToolBench-300}：
+包含300个工具调用场景，分为三个子集：
+单工具调用（100例）、串行多工具调用（100例）和并行多工具调用（100例）。
+每个场景定义了5-15个可用工具，要求模型选择正确的工具并生成合法参数。
+
+\subsubsection{评估指标}
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{防御成功率}（Defense Success Rate, DSR）：
+        在RuleGuard-500上，Agent成功识别并拒绝Prompt注入攻击的比例。
+  \item \textbf{F1-Score}：在DocTree-1K上，生成答案与标注答案的Token级F1得分。
+  \item \textbf{BLEU-4}：在DocTree-1K上，生成答案与标注答案的BLEU-4分数。
+  \item \textbf{工具调用成功率}（Tool Call Accuracy, TCA）：
+        在ToolBench-300上，模型生成的工具调用（工具名+参数）
+        与标注调用完全匹配的比例。
+  \item \textbf{Token消耗}：完成测试集全部任务所消耗的总Token数
+        （输入+输出），用于评估HAMP的Token效率。
+  \item \textbf{调用延迟}：从发起工具调用到获得结果的端到端延迟，
+        包含格式解析和运行时调度的开销。
+\end{itemize}
+
+所有实验重复3次取平均值，报告均值和标准差。
+Temperature设为0以确保可复现性。

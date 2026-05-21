@@ -1,0 +1,174 @@
+% 4.4 声明式工具与状态机流转 (Skills/Tools Calling)
+
+本节定义HAMP中基于Web Components思想的声明式工具调用范式，
+描述工具的生命周期状态机，并与传统JSON工具调用进行对比分析。
+
+\subsubsection{声明式技能标签设计}
+
+HAMP将工具（技能）的定义、调用和结果统一表征为HTML自定义元素：
+
+\textbf{技能定义}（\texttt{<skill-def>}）：
+在\texttt{<skill-registry>}中声明可用工具的接口规范。
+
+\begin{lstlisting}[language=HTML, caption={HAMP技能定义示例}]
+<skill-registry>
+  <skill-def name="web_search"
+             version="1.0"
+             timeout="30s"
+             retry="3">
+    <description>Search the web for information</description>
+    <parameters>
+      <param name="query" type="string" required="true">
+        Search query text
+      </param>
+      <param name="max_results" type="integer" default="5">
+        Maximum number of results
+      </param>
+    </parameters>
+    <returns type="array">
+      <field name="title" type="string"/>
+      <field name="url" type="string"/>
+      <field name="snippet" type="string"/>
+    </returns>
+  </skill-def>
+</skill-registry>
+\end{lstlisting}
+
+\textbf{技能调用}（\texttt{<call-skill>}）：
+LLM通过生成\texttt{<call-skill>}节点来发起工具调用，
+所有参数通过子元素或属性传递，而非自由格式的JSON字符串。
+
+\begin{lstlisting}[language=HTML, caption={HAMP技能调用与结果示例}]
+<call-skill name="web_search"
+            call-id="ws-001"
+            status="success"
+            latency="1.2s">
+  <arguments>
+    <param name="query">HAMP protocol for LLM agents</param>
+    <param name="max_results">3</param>
+  </arguments>
+  <skill-result>
+    <item rank="1">
+      <title>HAMP: A New Paradigm...</title>
+      <url>https://arxiv.org/abs/2605.00001</url>
+      <snippet>HAMP proposes using HTML...</snippet>
+    </item>
+    <item rank="2">
+      <title>Agent Medium Protocols...</title>
+      <url>https://arxiv.org/abs/2605.00002</url>
+      <snippet>Survey of agent protocols...</snippet>
+    </item>
+  </skill-result>
+</call-skill>
+\end{lstlisting}
+
+\subsubsection{工具生命周期状态机}
+
+每个\texttt{<call-skill>}节点的\texttt{status}属性遵循以下状态机：
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  state/.style={rectangle, draw, rounded corners=5pt, minimum width=2cm, minimum height=0.8cm,
+                align=center, font=\small\bfseries},
+  arrow/.style={->, thick, >=stealth},
+  label/.style={font=\footnotesize, fill=white, inner sep=1pt}
+]
+  \node[state, fill=gray!15] (pending) at (0, 0) {pending};
+  \node[state, fill=blue!15] (running) at (3.5, 0) {running};
+  \node[state, fill=green!15] (success) at (7, 1) {success};
+  \node[state, fill=red!15] (error) at (7, -1) {error};
+  \node[state, fill=orange!15] (retry) at (3.5, -2) {retry};
+  \node[state, fill=purple!15] (timeout) at (0, -2) {timeout};
+
+  \draw[arrow] (pending) -- (running) node[label, midway, above] {调度执行};
+  \draw[arrow] (running) -- (success) node[label, midway, above, sloped] {执行成功};
+  \draw[arrow] (running) -- (error) node[label, midway, below, sloped] {执行失败};
+  \draw[arrow] (error) -- (retry) node[label, midway, right] {重试策略};
+  \draw[arrow] (retry) -- (running) node[label, midway, below] {重新执行};
+  \draw[arrow] (running) -- (timeout) node[label, midway, left] {超时};
+  \draw[arrow] (timeout) -- (retry) node[label, midway, below] {重试};
+
+  \draw[arrow, dashed] (retry) to[bend right=30] node[label, midway, below] {超出重试次数} (error);
+\end{tikzpicture}
+\caption{HAMP工具调用生命周期状态机}
+\label{fig:skill-state-machine}
+\end{figure}
+
+状态转移的关键语义：
+
+\begin{itemize}[leftmargin=2em]
+  \item \texttt{pending} $\to$ \texttt{running}：
+        运行时检测到\texttt{<call-skill>}节点后，验证参数合法性，
+        更新\texttt{status}属性并分发执行。
+
+  \item \texttt{running} $\to$ \texttt{success}：
+        外部系统返回结果，运行时将结果填充为\texttt{<skill-result>}子节点，
+        更新\texttt{status}和\texttt{latency}属性。
+
+  \item \texttt{running} $\to$ \texttt{error}：
+        执行失败时，运行时在\texttt{<call-skill>}内注入\texttt{<error>}子节点，
+        包含错误码和可读描述：
+        \texttt{<error code="API\_LIMIT" message="Rate limit exceeded"/>}。
+
+  \item \texttt{error} $\to$ \texttt{retry}：
+        若\texttt{retry}属性值大于0，自动进入重试状态，
+        每次重试递减计数并添加退避延迟。
+
+  \item 超出重试次数后，\texttt{retry} $\to$ \texttt{error}（终态），
+        LLM可根据\texttt{<error>}节点的信息决定替代策略。
+\end{itemize}
+
+\subsubsection{与传统JSON工具调用的对比}
+
+\begin{table}[htbp]
+\centering
+\caption{声明式标签调用与命令式JSON调用的对比}
+\label{tab:skill-comparison}
+\begin{tabular}{@{}p{3cm}p{4.5cm}p{4.5cm}@{}}
+\toprule
+\textbf{维度} & \textbf{JSON命令式} & \textbf{HAMP声明式} \\
+\midrule
+格式鲁棒性 & LLM自由生成JSON，易出现格式错误 & 结构由标签约束，参数通过属性传递，格式错误率低 \\
+\addlinespace
+状态管理 & 无显式状态，依赖自然语言描述 & \texttt{status}属性显式追踪，支持状态机流转 \\
+\addlinespace
+错误处理 & 错误信息以文本形式混入上下文 & \texttt{<error>}子节点结构化表达，支持程序化处理 \\
+\addlinespace
+多工具编排 & 串行生成，依赖LLM自行规划顺序 & DOM树结构天然表达并行/串行关系 \\
+\addlinespace
+Token效率 & 每次调用需重复完整工具描述 & 工具定义在\texttt{<skill-registry>}中复用，调用时仅引用\texttt{name} \\
+\addlinespace
+可解析性 & 需要专用JSON解析器，错误时降级困难 & 标准HTML解析器，容错解析能力强 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{并行工具编排}
+
+HAMP通过DOM树的兄弟关系天然表达工具的并行调用：
+
+\begin{lstlisting}[language=HTML, caption={并行工具调用示例}]
+<parallel-execution>
+  <call-skill name="web_search" call-id="p1"
+              status="pending">
+    <arguments>
+      <param name="query">HAMP protocol</param>
+    </arguments>
+  </call-skill>
+  <call-skill name="database_query" call-id="p2"
+              status="pending">
+    <arguments>
+      <param name="sql">SELECT * FROM papers
+        WHERE topic='agent'</param>
+    </arguments>
+  </call-skill>
+</parallel-execution>
+\end{lstlisting}
+
+\texttt{<parallel-execution>}容器标签内的所有\texttt{<call-skill>}
+子节点由运行时并行调度。
+串行依赖则通过\texttt{<sequential-execution>}容器标签或
+\texttt{depends-on}属性显式声明。
+这种结构化编排使得LLM无需在自然语言中描述执行顺序，
+降低了编排推理的认知负担，也减少了因顺序错误导致的工具调用失败。

@@ -1,0 +1,76 @@
+% 4.1 HAMP总体架构 (System Architecture)
+
+本节描述HAMP协议的总体架构设计。HAMP采用分层协议栈的设计范式，
+将Agent与LLM之间的交互解耦为四个层次，每层承担明确的职责，层间通过标准化接口通信。
+
+\subsubsection{协议栈总览}
+
+HAMP协议栈自底向上包含以下四层（见\cref{fig:architecture}）：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{Token预处理层}（Token Preprocessing Layer）：
+        负责将原始HTML文本转换为规范化的Token序列。
+        核心操作包括HTML实体解码（如\texttt{\&amp;} $\to$ \texttt{\&}）、
+        空白符归一化（合并连续空白、移除缩进）、注释剥离和标签归一化（统一大小写）。
+
+  \item \textbf{安全沙箱层}（Security Sandbox Layer）：
+        对预处理后的HTML执行安全策略验证。
+        包括标签白名单过滤（仅允许HAMP定义的语义标签通过）、
+        标签闭合完整性校验、嵌套深度限制（默认最大64层）、
+        脚本和事件处理器属性剥离（防止\texttt{<script>}和\texttt{onclick}等注入）。
+
+  \item \textbf{DOM解析层}（DOM Parse Layer）：
+        将安全验证后的HTML解析为标准DOM树。
+        提供节点遍历（深度优先/广度优先）、XPath查询、CSS选择器匹配和语义权重标注能力。
+        该层是上层算法（语义树切片、注意力锚定）的数据结构基础。
+
+  \item \textbf{LLM推理核心}（LLM Inference Core）：
+        接收DOM解析层输出的结构化Token序列，执行自回归推理。
+        该层通过注入位置编码偏置（Positional Bias）来增强模型对DOM结构的感知，
+        并提供结构化的输出约束（如强制闭合已开启的标签）。
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\input{figures/architecture}
+\caption{HAMP协议栈四层架构示意图}
+\label{fig:architecture}
+\end{figure}
+
+\subsubsection{三大交互域的HTML映射}
+
+HAMP将Agent与外部系统的交互统一组织为三个\textbf{语义域}（Semantic Domain），
+每个域对应一组专用的HTML标签集合：
+
+\begin{table}[htbp]
+\centering
+\caption{HAMP语义域与HTML标签映射}
+\label{tab:domain-mapping}
+\small
+\begin{tabular}{@{}p{2.3cm}p{3.0cm}p{5.8cm}@{}}
+\toprule
+\textbf{语义域} & \textbf{根标签} & \textbf{子标签示例} \\
+\midrule
+规则域 (Rules) & \texttt{<system-rules>} & \texttt{<safety-policy>}, \texttt{<behavior-constraint>}, \texttt{<output-format>} \\
+知识域 (Knowledge) & \texttt{<knowledge-base>} & \texttt{<document>}, \texttt{<section>}, \texttt{<reference>} \\
+工具域 (Skills) & \texttt{<skill-registry>} & \texttt{<skill-def>}, \texttt{<call-skill>}, \texttt{<skill-result>} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+每个语义域的HTML子树相互隔离，在DOM树中形成独立的命名空间。
+这种隔离不仅在语义上划分了不同类型的信息，
+更在注意力计算中提供了结构化的范围约束（详见\cref{sec:rules}）。
+
+\subsubsection{与现有Agent框架的兼容性}
+
+HAMP的设计遵循\textbf{渐进增强}（Progressive Enhancement）原则：
+对于不支持HTML解析的LLM，HAMP文档退化为普通的标记文本，
+标签被视为特殊的文本标记，仍然能提供一定的结构提示。
+对于支持HTML的LLM（如经过HTML预训练数据训练的模型），
+HAMP可以完全发挥其结构化优势。
+
+在工程实现层面，HAMP可通过\textbf{中间件}（Middleware）模式集成到现有Agent框架中：
+在LLM API调用前，中间件将传统的Markdown/JSON格式转换为HAMP格式；
+在LLM响应后，中间件将HAMP格式的输出解析为框架期望的数据结构。
+这种非侵入式的集成方式确保了HAMP与LangChain、AutoGen、Semantic Kernel等主流框架的兼容性。

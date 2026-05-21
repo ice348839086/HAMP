@@ -1,0 +1,87 @@
+% 第3章 相关工作 (Section 3: Related Work)
+
+本节综述与HAMP密切相关的四个研究方向，分析其贡献与局限，阐明本研究的差异化定位。
+
+\subsection{LLM驱动的Agent架构}
+\label{sec:rw-agent}
+
+LLM Agent的研究在近两年经历了爆发式增长。
+ReAct \citep{yao2023react} 提出了"推理-行动"交替的Agent框架，
+通过在思维链（Chain-of-Thought）中交织工具调用来增强LLM的任务执行能力。
+Toolformer \citep{schick2024toolformer} 探索了让LLM自主学习何时以及如何调用API的自监督方法。
+AutoGPT \citep{yang2023autogpt} 和BabyAGI展示了基于任务分解的自主Agent原型。
+更近期的工作如Voyager \citep{wang2023voyager}、Generative Agents \citep{park2023generative}
+和MetaGPT \citep{hong2023metagpt} 进一步拓展了Agent在开放世界、社会模拟和软件工程中的应用边界。
+
+然而，上述工作几乎无一例外地将\textbf{媒介格式}视为一个工程细节而非学术问题。
+Agent与外部系统的交互格式通常默认使用Markdown或JSON，
+对于媒介选择如何影响Agent的推理质量、安全性和效率缺乏系统性研究。
+HAMP正是填补这一空白，将媒介协议提升为Agent架构设计中的一等公民。
+
+\subsection{Prompt工程与指令遵循}
+\label{sec:rw-prompt}
+
+Prompt工程是引导LLM行为的核心技术。
+从早期的少样本提示（Few-shot Prompting）\citep{brown2020language}
+到思维链（Chain-of-Thought）\citep{wei2022chain}、
+自我一致性（Self-Consistency）\citep{wang2023self}
+和思维树（Tree-of-Thought）\citep{yao2024tree}，
+研究者不断探索更有效的推理引导策略。
+
+在指令遵循的安全维度，Prompt注入攻击已成为Agent部署的重大威胁。
+\citet{perez2022ignore} 首次系统化地描述了"Ignore Previous Instructions"攻击模式。
+\citet{greshake2023not} 进一步揭示了间接Prompt注入的攻击面，
+即恶意指令通过外部数据源（网页、邮件）注入Agent上下文。
+防御研究方面，Sandwich Defense \citep{sandwich2023defense}、
+指令层级（Instruction Hierarchy）\citep{wallace2024instruction}
+和输入过滤（Perplexity Filtering）\citep{jain2023baseline}等方法被提出，
+但它们均工作在\textbf{内容层面}，未触及媒介格式本身的结构性缺陷。
+
+HAMP从\textbf{格式层面}出发，通过HTML闭合标签的结构化隔离，
+为Prompt注入防御提供了一条正交于内容过滤的新路径。
+
+\subsection{检索增强生成（RAG）}
+\label{sec:rw-rag}
+
+RAG \citep{lewis2020retrieval} 通过在推理时检索外部知识来扩展LLM的知识边界。
+后续工作在检索质量、生成融合和端到端优化三个方向持续推进：
+RETRO \citep{borgeaud2022improving} 将检索机制融入预训练阶段；
+Self-RAG \citep{asai2024selfrag} 让模型自主决定何时检索以及如何利用检索结果；
+CRAG \citep{yan2024corrective} 引入纠正机制来过滤低质量检索结果。
+
+在文档切片层面，从朴素的固定长度切片到基于语义相似度的动态切片
+\citep{kamradt2024chunking}，再到递归字符切片（LangChain）和
+基于Markdown标题的结构切片，切片策略日益精细化。
+然而，现有工作均在\textbf{纯文本或Markdown文本}的框架下优化切片策略，
+未能利用文档固有的\textbf{树状结构信息}。
+
+HAMP的语义树切片算法首次将HTML的DOM树结构引入RAG切片流程，
+将切片问题从一维序列切分转化为树的层级剪枝问题，
+从理论层面保证了切片的结构完整性。
+
+\subsection{结构化文本与LLM}
+\label{sec:rw-structured}
+
+JSON和XML是LLM工具调用中最常见的结构化格式。
+OpenAI的Function Calling \citep{openai2023function} 和
+Anthropic的Tool Use \citep{anthropic2024tool} 均采用JSON Schema定义工具接口。
+\citet{tang2023struc} 研究了结构化输出在信息抽取中的应用。
+SGLang \citep{zheng2024sglang} 提出了受限解码（Constrained Decoding）技术，
+通过正则表达式或上下文无关文法（CFG）约束LLM的生成格式。
+
+XML在LLM交互中也有重要应用：
+Anthropic的Claude模型原生支持XML标签作为输出格式约束
+\citep{anthropic2024claude}；
+\citet{xu2024xml} 发现XML格式在某些推理任务中优于JSON。
+然而，XML虽然具有类似HTML的闭合标签结构，但缺乏HTML的三个关键优势：
+（1）HTML拥有标准化的DOM解析器生态（每种编程语言均有成熟实现）；
+（2）HTML的语义标签（如\texttt{<section>}、\texttt{<nav>}、\texttt{<article>}）
+携带先验语义信息，而XML标签语义完全依赖自定义约定；
+（3）HTML的容错解析能力（Error-tolerant Parsing）远超XML——
+浏览器引擎可处理大量畸形HTML，而XML对格式错误零容忍。
+
+LLM的预训练语料中包含大量HTML网页，这意味着LLM对HTML标签语义已有隐式的先验理解
+\citep{aghajanyan2022htlm}。
+\citet{aghajanyan2022htlm} 的HTLM工作首次论证了HTML标记对语言模型预训练的积极影响。
+HAMP正是建立在这一洞见之上，将HTML从"预训练语料的副产品"提升为
+"Agent交互的正式协议"。
